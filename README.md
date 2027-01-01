@@ -1,15 +1,15 @@
 # Flashback Booth
 
-Vibecoded retro-style photobooth app built with Svelte and Vite. Designed to capture the magic and nostalgia of physical photobooths directly in your browser.
+A walk-in photo booth for the browser. Step behind the curtain, take four photos, watch the strip go through the developing tanks, then pick it up from the chute and decorate it.
 
 ## Features
 
-- **Nostalgic Aesthetic**: Meticulously designed visual language that feels tactile, physical, and memorable.
-- **Customization**: Select from different frame styles (classic white, pure black, darkroom film strip) and filters (B&W or Color).
-- **Interactive Capture**: Theatrical countdown and flash effects for an authentic experience.
-- **Darkroom Processing**: An immersive "developing" experience that animates your photos being exposed and fixed.
-- **Strip Generation**: Automatically assembles 4 photos into a classic vertical strip using HTML5 Canvas.
-- **Preservation**: Download your finalized photo strip locally or print it directly.
+- **A real booth in 3D**: wood cabinet, curtain, stool, flash panels, coin box, developing machine and delivery chute.
+- **Camera or your own pictures**: retake, replace or reorder any of the four photos before developing.
+- **Four films and thirteen papers**: black and white, colour, sepia or faded, on borders you can also make yourself.
+- **Decorating desk**: stickers, pen and handwritten notes, all usable from the keyboard.
+- **Your strips**: kept in this browser and pinned in the case on the booth door. Save, print (2 x 6 inches) or share them.
+- **Private**: photos are never uploaded.
 
 ## Getting Started
 
@@ -25,11 +25,13 @@ Vibecoded retro-style photobooth app built with Svelte and Vite. Designed to cap
 4.  Open your browser at the local URL provided (usually `http://localhost:5173`).
 
 
-## Technologies
+## How it works
 
-- **Svelte 5 & Vite**: Extremely fast development environment and optimized builds.
-- **HTML5 Canvas**: performant, client-side rendering of the final image.
-- **Modern CSS**: OKLCH color spaces, container queries, and fluid typography.
+- `src/App.svelte` maps the address to a page and walks the 3D camera to the matching spot.
+- `src/scene/` is the 3D booth (three.js and GSAP). It runs in a worker on an `OffscreenCanvas` and only draws when something moves. `client.js` is the page's side of it and falls back to the main thread, or to a plain page without WebGL 2.
+- `src/lib/strip-renderer.js` prints strips in a second worker. `printer.js` is the page's side of it.
+- `src/lib/papers.js` holds the films, papers and strip layout.
+- All textures, signs, stickers and sounds are generated in code. Fonts come from Fontsource.
 
 ## Contributing
 

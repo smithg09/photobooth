@@ -1,149 +1,106 @@
 <script>
   import { onMount } from 'svelte';
-  import { get } from 'svelte/store';
-  import Landing from './lib/Landing.svelte';
-  import Selection from './lib/Selection.svelte';
-  import Processing from './lib/Processing.svelte';
-  import Result from './lib/Result.svelte';
-  import { currentPage, currentResultId, photos, finalStrip, selectedFrame, selectedFilter, customEmoji, customColor, customText } from './lib/store.js';
+  import { fade } from 'svelte/transition';
+  import Lobby from './lib/Lobby.svelte';
+  import Studio from './lib/Studio.svelte';
+  import Darkroom from './lib/Darkroom.svelte';
+  import Desk from './lib/Desk.svelte';
+  import Wall from './lib/Wall.svelte';
+  import { getRecentStrips } from './lib/strip-db.js';
+  import { muted, play } from './lib/sound.js';
+  import { photos } from './lib/store.js';
+  import s2 from './assets/sample-strip-2.png';
+  import s3 from './assets/sample-strip-3.png';
+  import s4 from './assets/sample-strip-4.png';
 
-  const PAGE_LABEL = { lobby: 'Lobby', studio: 'Studio', darkroom: 'Darkroom', pickup: 'Pickup' };
+  const samples = [s3, s4, s2];
+  const STATION = { lobby: 'lobby', studio: 'studio', result: 'desk', wall: 'wall' };
+  const TITLE = { lobby: 'Flashback: take a photo strip', studio: 'In the booth', darkroom: 'Developing', result: 'Your strip', wall: 'Your strips' };
 
-  let syncingFromHash = false;
+  let canvas;
+  let stage = $state.raw(null);
+  let phase = $state('loading'); // loading | ready | flat (no WebGL)
+  let route = $state({ page: 'lobby', id: null });
+  let shown = $state(null);      // the page whose controls are on screen; null while walking
+  let move = 0;
 
-  function setHash(path) {
-    const nextHash = `#/${path}`;
-    if (window.location.hash !== nextHash) {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
-    }
+  function parse() {
+    const [page, id] = location.hash.replace(/^#\/?/, '').split('/');
+    if (page === 'result') return { page, id: /^\d+$/.test(id || '') ? Number(id) : null };
+    if (page === 'darkroom') return { page: $photos.length ? page : 'studio', id: null };
+    return { page: ['studio', 'wall'].includes(page) ? page : 'lobby', id: null };
   }
 
-  function applyRouteFromHash() {
-    syncingFromHash = true;
-    const path = window.location.hash.replace(/^#\/?/, '');
-    const parts = path.split('/').filter(Boolean);
-
-    if (parts.length === 0) { currentResultId.set(null); currentPage.set('lobby'); }
-    else if (parts[0] === 'studio') { currentResultId.set(null); currentPage.set('studio'); }
-    else if (parts[0] === 'darkroom') { currentPage.set('darkroom'); }
-    else if (parts[0] === 'result' && parts[1]) {
-      const id = Number(parts[1]);
-      currentResultId.set(Number.isFinite(id) ? id : null);
-      currentPage.set('pickup');
-    } else { currentResultId.set(null); currentPage.set('lobby'); }
-
-    syncingFromHash = false;
+  function go(page, id) {
+    const hash = '#/' + (page === 'lobby' ? '' : page + (id ? `/${id}` : ''));
+    if (location.hash === hash || (page === 'lobby' && !location.hash)) return;
+    location.hash = hash;
   }
 
-  function go(next) {
-    currentPage.set(next);
-    const id = get(currentResultId);
-    const map = { lobby: '', studio: 'studio', darkroom: 'darkroom', pickup: id ? `result/${id}` : 'result' };
-    setHash(map[next] || '');
-    if (next !== 'pickup') window.scrollTo({ top: 0, behavior: 'smooth' });
+  async function arrive(first = false) {
+    const next = parse(), mine = ++move;
+    // No photos to develop: we end up in the booth, so the address must say so, or Develop would lead nowhere
+    if (next.page === 'studio' && location.hash !== '#/studio') history.replaceState(null, '', '#/studio');
+    const samePage = shown === next.page && next.page === route.page;
+    route = next;
+    document.title = TITLE[next.page];
+    if (samePage) return;
+    shown = null;
+    const at = STATION[next.page];
+    if (stage && at) { if (first) stage.cut(at); else await stage.goTo(at); }
+    if (mine === move) shown = next.page;
   }
 
-  function openStrip(s) {
-    if (!s?.dataUrl) return;
-    finalStrip.set(s.dataUrl);
-    currentResultId.set(s.id ?? null);
-    go('pickup');
+  async function refreshPins() {
+    if (!stage) return;
+    const mine = await getRecentStrips(10).catch(() => []);
+    stage.pin(mine.length ? mine.map((s) => s.thumb) : samples.map((s) => new URL(s, location.href).href));
   }
 
   onMount(() => {
-    document.body.dataset.theme = 'afterhours';
-    document.body.dataset.type = 'signage';
-    document.body.dataset.texture = 'paper';
-
-    applyRouteFromHash();
-    window.addEventListener('hashchange', applyRouteFromHash);
-
-    const unsubPage = currentPage.subscribe((page) => {
-      if (syncingFromHash) return;
-      if (page === 'lobby') setHash('');
-      else if (page === 'studio') setHash('studio');
-      else if (page === 'darkroom') setHash('darkroom');
-      else if (page === 'pickup') {
-        const id = get(currentResultId);
-        if (id) setHash(`result/${id}`);
-      }
-    });
-
-    const unsubId = currentResultId.subscribe((id) => {
-      if (syncingFromHash) return;
-      if (get(currentPage) === 'pickup' && id) setHash(`result/${id}`);
-    });
-
-    return () => {
-      window.removeEventListener('hashchange', applyRouteFromHash);
-      unsubPage();
-      unsubId();
-    };
+    const onHash = () => phase !== 'loading' && arrive();
+    addEventListener('hashchange', onHash);
+    (async () => {
+      try {
+        const { startStage } = await import('./scene/client.js');
+        stage = await startStage(canvas, samples);
+        if (import.meta.env.DEV) window.__stage = stage;
+        phase = 'ready';
+      } catch (e) { console.warn('3D booth unavailable, using the plain one.', e); phase = 'flat'; }
+      await arrive(true); refreshPins();
+    })();
+    return () => { removeEventListener('hashchange', onHash); stage?.dispose(); };
   });
+
+  let hover = $state(null);
+  const pick = async (e) => (stage && shown ? stage.pick(e.clientX, e.clientY) : null);
+  let asking = false;
+  async function onHover(e) { if (e.pointerType === 'touch' || asking) return; asking = true; hover = await pick(e); setTimeout(() => (asking = false), 80); }
+  async function onCanvasClick(e) {
+    const hit = await pick(e);
+    if (hit === 'booth') go('studio');
+    else if (hit === 'case') go('wall');
+    else if (hit) dispatchEvent(new CustomEvent('booth-pick', { detail: hit }));
+  }
 </script>
 
-<div class="room">
-  <div class="curtain curtain-left"></div>
-  <div class="curtain curtain-right"></div>
+<canvas bind:this={canvas} class="world" class:hot={hover} aria-hidden="true" hidden={phase === 'flat'} onclick={onCanvasClick} onpointermove={onHover}></canvas>
 
-  <div class="booth">
-    <header class="marquee">
-      <div class="marquee-bulbs">
-        {#each Array(9) as _}
-          <span class="bulb"></span>
-        {/each}
-      </div>
-      <div class="marquee-sign">Photobooth</div>
-      <div class="marquee-sub">
-        <span class="marquee-plate">Est. 1988</span>
-        <span class="room-bulb">Now open · {PAGE_LABEL[$currentPage] ?? 'Lobby'}</span>
-      </div>
-    </header>
+{#if phase === 'loading'}
+  <div class="warming" out:fade={{ duration: 500 }} role="status"><p>Warming up the lamps</p></div>
+{/if}
 
-    <div class="cabinet">
-      <div class="cabinet-inner">
-        <div class="cabinet-face">
-          {#if $currentPage === 'lobby'}
-            <Landing {go} {openStrip} />
-          {:else if $currentPage === 'studio'}
-            <Selection
-              {go}
-              filter={$selectedFilter}
-              setFilter={(v) => selectedFilter.set(v)}
-              frameId={$selectedFrame}
-              setFrameId={(v) => selectedFrame.set(v)}
-              customEmoji={$customEmoji}
-              setCustomEmoji={(v) => customEmoji.set(v)}
-              customColor={$customColor}
-              setCustomColor={(v) => customColor.set(v)}
-              customText={$customText}
-              setCustomText={(v) => customText.set(v)}
-              setPhotos={(v) => photos.set(v)}
-            />
-          {:else if $currentPage === 'darkroom'}
-            <Processing
-              {go}
-              photos={$photos}
-              filter={$selectedFilter}
-              frameId={$selectedFrame}
-              customEmoji={$customEmoji}
-              customColor={$customColor}
-              customText={$customText}
-              setFinalStrip={(v) => finalStrip.set(v)}
-              setResultId={(v) => currentResultId.set(v)}
-            />
-          {:else if $currentPage === 'pickup'}
-            <Result
-              {go}
-              finalStrip={$finalStrip}
-              setFinalStrip={(v) => finalStrip.set(v)}
-              resultId={$currentResultId}
-              setResultId={(v) => currentResultId.set(v)}
-              setPhotos={(v) => photos.set(v)}
-            />
-          {/if}
-        </div>
-      </div>
-    </div>
-  </div>
+<div class="ui" class:flat={phase === 'flat'}>
+  {#if shown && shown !== 'lobby'}
+    <a class="key out" href="#/" in:fade={{ duration: 250 }}>{shown === 'studio' ? 'Leave the booth' : 'Back to the booth'}</a>
+  {/if}
+  <button class="key sound" aria-pressed={$muted} aria-label="Mute sounds" title={$muted ? 'Sounds are off' : 'Sounds are on'} onclick={() => { $muted = !$muted; play('click'); }}>
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor" />{#if $muted}<path d="M16 9.5l5 5M21 9.5l-5 5" />{:else}<path d="M15.5 9a4.5 4.5 0 010 6M18 6.5a8 8 0 010 11" />{/if}</svg>
+  </button>
+
+  {#if shown === 'lobby'}<Lobby {go} />
+  {:else if shown === 'studio'}<Studio {go} {stage} />
+  {:else if shown === 'darkroom'}<Darkroom {go} {stage} onsaved={refreshPins} />
+  {:else if shown === 'result'}<Desk {go} id={route.id} onsaved={refreshPins} />
+  {:else if shown === 'wall'}<Wall {go} onchange={refreshPins} />{/if}
 </div>

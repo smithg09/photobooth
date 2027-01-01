@@ -1,11 +1,9 @@
 import { writable } from 'svelte/store';
 
-export const currentPage = writable('lobby'); // lobby, studio, darkroom, pickup
-export const currentResultId = writable(null);
-export const selectedFrame = writable('film-strip');
-export const customEmoji = writable('🎃');
-export const customColor = writable('#f4ba6c');
-export const customText = writable(new Intl.DateTimeFormat('en-US', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date()));
-export const selectedFilter = writable('color'); // color, bw
-export const photos = writable([]); // Array of captured photo data URLs
-export const finalStrip = writable(null); // The final composed strip image
+const today = () => new Intl.DateTimeFormat('en-US', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date());
+
+/** What the sitter picked inside the booth. Kept for the whole visit. */
+export const choice = writable({ film: 'bw', paper: 'white', emoji: '\u{1F34B}', color: '#d9a441', label: today(), seat: 0 });
+export const photos = writable([]);
+/** The strip being handled: { id, image, base, thumb, decor, saved } */
+export const strip = writable(null);
